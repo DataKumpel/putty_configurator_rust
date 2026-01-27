@@ -1,0 +1,391 @@
+use iced::{
+    executor, 
+    widget::{column, container, row, button, text, text_input, pick_list},
+    Application, Command, Element, Theme,
+};
+
+use crate::connections::{Connection, ConnectionType};
+use crate::config::{ConnectionConfig, get_config_path};
+
+pub struct ConnectionManager {
+    config: ConnectionConfig,
+    selected_connection: Option<String>,
+    new_connection: NewConnectionForm,
+    show_form: bool,
+    message: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct NewConnectionForm {
+    name: String,
+    host: String,
+    port: String,
+    username: String,
+    password: String,
+    description: String,
+    connection_type: ConnectionType,
+    timeout: String,
+}
+
+impl Default for NewConnectionForm {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            host: String::new(),
+            port: "22".to_string(),
+            username: String::new(),
+            password: String::new(),
+            description: String::new(),
+            connection_type: ConnectionType::SSH,
+            timeout: "30".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    AddConnectionPressed,
+    SaveConnectionPressed,
+    CancelPressed,
+    DeleteConnectionPressed,
+    ConnectPressed,
+    FormNameChanged(String),
+    FormHostChanged(String),
+    FormPortChanged(String),
+    FormUsernameChanged(String),
+    FormPasswordChanged(String),
+    FormDescriptionChanged(String),
+    FormTypeChanged(ConnectionType),
+    FormTimeoutChanged(String),
+    ConnectionSelected(String),
+    LoadConfigPressed,
+    SaveConfigPressed,
+}
+
+impl Application for ConnectionManager {
+    type Message = Message;
+    type Theme = Theme;
+    type Executor = executor::Default;
+    type Flags = ();
+
+    fn new(_flags: Self::Flags) -> (Self, Command<Message>) {
+        let mut app = Self {
+            config: ConnectionConfig::new(),
+            selected_connection: None,
+            new_connection: NewConnectionForm::default(),
+            show_form: false,
+            message: None,
+        };
+
+        // Try to load configuration
+        if let Ok(config) = ConnectionConfig::load(&get_config_path()) {
+            app.config = config;
+        }
+
+        (app, Command::none())
+    }
+
+    fn title(&self) -> String {
+        String::from("PuTTY Configurator")
+    }
+
+    fn update(&mut self, message: Message) -> Command<Message> {
+        match message {
+            Message::AddConnectionPressed => {
+                self.show_form = true;
+                self.new_connection = NewConnectionForm::default();
+            }
+            Message::CancelPressed => {
+                self.show_form = false;
+                self.new_connection = NewConnectionForm::default();
+            }
+            Message::SaveConnectionPressed => {
+                if self.validate_form() {
+                    let conn = self.build_connection();
+                    self.config.add_connection(conn);
+                    self.show_form = false;
+                    self.new_connection = NewConnectionForm::default();
+                    self.message = Some("Connection saved successfully!".to_string());
+                    let _ = self.config.save(&get_config_path());
+                } else {
+                    self.message = Some("Please fill in all required fields".to_string());
+                }
+            }
+            Message::DeleteConnectionPressed => {
+                if let Some(id) = &self.selected_connection.clone() {
+                    self.config.remove_connection(id);
+                    self.selected_connection = None;
+                    self.message = Some("Connection deleted".to_string());
+                    let _ = self.config.save(&get_config_path());
+                }
+            }
+            Message::ConnectPressed => {
+                if let Some(id) = &self.selected_connection {
+                    if let Some(conn) = self.config.get_connection(id) {
+                        self.message = Some(format!("Connecting to {}...", conn.name));
+                        // TODO: Implement actual connection logic
+                    }
+                }
+            }
+            Message::FormNameChanged(name) => {
+                self.new_connection.name = name;
+            }
+            Message::FormHostChanged(host) => {
+                self.new_connection.host = host;
+            }
+            Message::FormPortChanged(port) => {
+                self.new_connection.port = port;
+            }
+            Message::FormUsernameChanged(username) => {
+                self.new_connection.username = username;
+            }
+            Message::FormPasswordChanged(password) => {
+                self.new_connection.password = password;
+            }
+            Message::FormDescriptionChanged(description) => {
+                self.new_connection.description = description;
+            }
+            Message::FormTypeChanged(conn_type) => {
+                self.new_connection.connection_type = conn_type;
+            }
+            Message::FormTimeoutChanged(timeout) => {
+                self.new_connection.timeout = timeout;
+            }
+            Message::ConnectionSelected(id) => {
+                self.selected_connection = Some(id);
+                self.message = None;
+            }
+            Message::SaveConfigPressed => {
+                if let Err(e) = self.config.save(&get_config_path()) {
+                    self.message = Some(format!("Error saving config: {}", e));
+                } else {
+                    self.message = Some("Configuration saved!".to_string());
+                }
+            }
+            Message::LoadConfigPressed => {
+                match ConnectionConfig::load(&get_config_path()) {
+                    Ok(config) => {
+                        self.config = config;
+                        self.message = Some("Configuration loaded!".to_string());
+                    }
+                    Err(e) => {
+                        self.message = Some(format!("Error loading config: {}", e));
+                    }
+                }
+            }
+        }
+
+        Command::none()
+    }
+
+    fn view(&self) -> Element<Message> {
+        let content = if self.show_form {
+            self.render_form()
+        } else {
+            self.render_main_view()
+        };
+
+        container(content)
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill)
+            .padding(20)
+            .into()
+    }
+
+    fn theme(&self) -> Self::Theme {
+        Theme::Dark
+    }
+}
+
+impl ConnectionManager {
+    fn validate_form(&self) -> bool {
+        !self.new_connection.name.is_empty()
+            && !self.new_connection.host.is_empty()
+            && !self.new_connection.port.is_empty()
+    }
+
+    fn build_connection(&self) -> Connection {
+        let mut conn = Connection::new(
+            self.new_connection.name.clone(),
+            self.new_connection.connection_type,
+            self.new_connection.host.clone(),
+            self.new_connection.port.parse().unwrap_or(22),
+        );
+
+        if !self.new_connection.username.is_empty()
+            && !self.new_connection.password.is_empty()
+        {
+            conn = conn.with_credentials(
+                self.new_connection.username.clone(),
+                self.new_connection.password.clone(),
+            );
+        }
+
+        if !self.new_connection.description.is_empty() {
+            conn = conn.with_description(self.new_connection.description.clone());
+        }
+
+        if let Ok(timeout) = self.new_connection.timeout.parse() {
+            conn = conn.with_timeout(timeout);
+        }
+
+        conn
+    }
+
+    fn render_main_view(&self) -> Element<Message> {
+        let connections_list: Element<Message> = if self.config.list_connections().is_empty() {
+            text("No connections added yet")
+                .width(iced::Length::Fill)
+                .into()
+        } else {
+            let items: Vec<Element<Message>> = self.config.list_connections()
+                .iter()
+                .map(|conn| {
+                    button(
+                        text(format!("{} ({}:{})", conn.name, conn.host, conn.port))
+                            .width(iced::Length::Fill),
+                    )
+                    .width(iced::Length::Fill)
+                    .on_press(Message::ConnectionSelected(conn.id.clone()))
+                    .into()
+                })
+                .collect();
+
+            column(items)
+                .padding(10)
+                .spacing(10)
+                .into()
+        };
+
+        let connections_panel = container(connections_list)
+            .width(iced::Length::FillPortion(2))
+            .height(iced::Length::Fill)
+            .padding(10);
+
+        let details_panel = if let Some(selected_id) = &self.selected_connection {
+            if let Some(conn) = self.config.get_connection(selected_id) {
+                self.render_connection_details(conn)
+            } else {
+                text("Connection not found").into()
+            }
+        } else {
+            text("Select a connection to view details").into()
+        };
+
+        let details_container = container(details_panel)
+            .width(iced::Length::FillPortion(1))
+            .height(iced::Length::Fill)
+            .padding(10);
+
+        let main_row = row![connections_panel, details_container]
+            .height(iced::Length::Fill)
+            .spacing(10);
+
+        let add_button = button("+ Add Connection")
+            .on_press(Message::AddConnectionPressed)
+            .padding(10);
+
+        let connect_button = if self.selected_connection.is_some() {
+            button("Connect")
+                .on_press(Message::ConnectPressed)
+                .padding(10)
+        } else {
+            button("Connect").padding(10)
+        };
+
+        let delete_button = if self.selected_connection.is_some() {
+            button("Delete")
+                .on_press(Message::DeleteConnectionPressed)
+                .padding(10)
+        } else {
+            button("Delete").padding(10)
+        };
+
+        let button_row = row![add_button, connect_button, delete_button]
+            .spacing(10)
+            .padding(10);
+
+        let message_text: Element<Message> = if let Some(msg) = &self.message {
+            text(msg.clone()).into()
+        } else {
+            text("").into()
+        };
+
+        column![
+            message_text,
+            main_row,
+            button_row,
+        ]
+        .spacing(10)
+        .into()
+    }
+
+    fn render_connection_details(&self, conn: &Connection) -> Element<Message> {
+        let detail_elements: Vec<Element<Message>> = vec![
+            text(format!("Name: {}", conn.name)).size(18).into(),
+            text(format!("Type: {}", conn.connection_type)).into(),
+            text(format!("Host: {}", conn.host)).into(),
+            text(format!("Port: {}", conn.port)).into(),
+            text(format!(
+                "Username: {}",
+                conn.username.as_ref().unwrap_or(&"Not set".to_string())
+            )).into(),
+            text(format!("Timeout: {}s", conn.timeout)).into(),
+            if let Some(desc) = &conn.description {
+                text(format!("Description: {}", desc)).into()
+            } else {
+                text("").into()
+            },
+        ];
+
+        column(detail_elements)
+            .spacing(8)
+            .padding(10)
+            .into()
+    }
+
+    fn render_form(&self) -> Element<Message> {
+        let form = column![
+            text("Add New Connection").size(20),
+            text("Name:"),
+            text_input("Connection name", &self.new_connection.name)
+                .on_input(Message::FormNameChanged),
+            text("Type:"),
+            pick_list(
+                &[ConnectionType::SSH, ConnectionType::Telnet, ConnectionType::Serial][..],
+                Some(self.new_connection.connection_type),
+                Message::FormTypeChanged,
+            ),
+            text("Host:"),
+            text_input("Hostname or IP", &self.new_connection.host)
+                .on_input(Message::FormHostChanged),
+            text("Port:"),
+            text_input("Port number", &self.new_connection.port)
+                .on_input(Message::FormPortChanged),
+            text("Username:"),
+            text_input("Username (optional)", &self.new_connection.username)
+                .on_input(Message::FormUsernameChanged),
+            text("Password:"),
+            text_input("Password (optional)", &self.new_connection.password)
+                .on_input(Message::FormPasswordChanged),
+            text("Description:"),
+            text_input("Description (optional)", &self.new_connection.description)
+                .on_input(Message::FormDescriptionChanged),
+            text("Timeout (seconds):"),
+            text_input("Timeout", &self.new_connection.timeout)
+                .on_input(Message::FormTimeoutChanged),
+            row![
+                button("Save").on_press(Message::SaveConnectionPressed).padding(10),
+                button("Cancel").on_press(Message::CancelPressed).padding(10),
+            ]
+            .spacing(10),
+        ]
+        .spacing(10)
+        .padding(20);
+
+        container(form)
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill)
+            .into()
+    }
+}
