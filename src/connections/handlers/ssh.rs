@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use crate::connections::Connection;
 use super::ConnectionHandler;
@@ -28,7 +29,9 @@ impl ConnectionHandler for SSHHandler {
         let addr = format!("{}:{}", self.connection.host, self.connection.port);
         
         match TcpStream::connect(&addr) {
-            Ok(stream) => {
+            Ok(mut stream) => {
+                // Set read timeout to avoid blocking
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
                 *self.stream.lock().unwrap() = Some(stream);
                 *self.connected.lock().unwrap() = true;
                 
@@ -61,7 +64,16 @@ impl ConnectionHandler for SSHHandler {
                     Ok(String::from_utf8_lossy(&buf[..n]).to_string())
                 }
                 Ok(_) => Err("Connection closed".to_string()),
-                Err(e) => Err(format!("Failed to receive data: {}", e)),
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {
+                    Ok(String::new())
+                }
+                Err(e) => {
+                    if s.take_error().is_ok() {
+                        Ok(String::new())
+                    } else {
+                        Err(format!("Failed to receive data: {}", e))
+                    }
+                }
             }
         } else {
             Err("Not connected".to_string())

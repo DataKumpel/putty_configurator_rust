@@ -75,6 +75,7 @@ pub enum Message {
     TerminalInputChanged(String),
     TerminalSendPressed,
     DisconnectPressed,
+    BackToConnectionsPressed,
     ReceiveData(String),
 }
 
@@ -283,6 +284,7 @@ impl Application for ConnectionManager {
                     if let Some(handler) = &self.connection_handler {
                         let data = format!("{}\n", self.terminal_input);
                         let handler_clone = handler.clone();
+                        let buffer_clone = buffer.clone();
                         let terminal_input = self.terminal_input.clone();
                         
                         // Add input to terminal
@@ -291,13 +293,29 @@ impl Application for ConnectionManager {
                         }
                         self.terminal_input.clear();
                         
-                        // Send data
+                        // Send data and then receive response
                         return Command::perform(
                             async move {
-                                handler_clone.send(&data).await
+                                // Send the data
+                                handler_clone.send(&data).await?;
+                                
+                                // Small delay to allow server to respond
+                                tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+                                
+                                // Try to receive response
+                                match handler_clone.receive().await {
+                                    Ok(response) => Ok(response),
+                                    Err(_) => Ok(String::new()), // Don't fail on receive timeout
+                                }
                             },
-                            |result| match result {
-                                Ok(_) => Message::ReceiveData("Data sent".to_string()),
+                            move |result| match result {
+                                Ok(response) => {
+                                    if !response.is_empty() {
+                                        Message::ReceiveData(response)
+                                    } else {
+                                        Message::ReceiveData("Data sent".to_string())
+                                    }
+                                }
                                 Err(e) => Message::ConnectionFailed(e),
                             },
                         );
@@ -320,6 +338,13 @@ impl Application for ConnectionManager {
                     );
                 }
             }
+            Message::BackToConnectionsPressed => {
+                // Return to connection list without disconnecting
+                self.active_connection = None;
+                self.connection_handler = None;
+                self.terminal_input.clear();
+                self.show_form = false;
+            }
             Message::ReceiveData(data) => {
                 if let Some((_, buffer)) = &self.active_connection {
                     if let Ok(mut buf) = buffer.lock() {
@@ -333,20 +358,19 @@ impl Application for ConnectionManager {
     }
 
     fn view(&self) -> Element<Message> {
-        let content = if self.active_connection.is_some() {
-            // Show terminal view when connected
-            self.render_terminal_view()
-        } else if self.show_form {
+        let base_content = if self.show_form {
             self.render_form()
         } else {
             self.render_main_view()
         };
 
-        container(content)
-            .width(iced::Length::Fill)
-            .height(iced::Length::Fill)
-            .padding(20)
-            .into()
+        // If terminal is active, show it in full view
+        if self.active_connection.is_some() {
+            let terminal_view = self.render_terminal_view();
+            terminal_view
+        } else {
+            base_content
+        }
     }
 
     fn theme(&self) -> Self::Theme {
@@ -592,8 +616,9 @@ impl ConnectionManager {
             };
             
             let input_row = row![
-                text_input("Type command and press Send...", &self.terminal_input)
+                text_input("Type command and press ENTER to send...", &self.terminal_input)
                     .on_input(Message::TerminalInputChanged)
+                    .on_submit(Message::TerminalSendPressed)
                     .width(iced::Length::Fill),
                 button("Send")
                     .on_press(Message::TerminalSendPressed)
@@ -606,6 +631,9 @@ impl ConnectionManager {
             let header = row![
                 text(format!("Terminal: {} ({}:{})", conn.name, conn.host, conn.port))
                     .width(iced::Length::Fill),
+                button("Back")
+                    .on_press(Message::BackToConnectionsPressed)
+                    .padding(10),
                 button("Disconnect")
                     .on_press(Message::DisconnectPressed)
                     .padding(10),

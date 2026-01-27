@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use crate::connections::Connection;
 use super::ConnectionHandler;
@@ -28,8 +29,9 @@ impl ConnectionHandler for TelnetHandler {
         let addr = format!("{}:{}", self.connection.host, self.connection.port);
         
         match TcpStream::connect(&addr) {
-            Ok(stream) => {
-                // Telnet negotiation can be added here
+            Ok(mut stream) => {
+                // Set read timeout to avoid blocking
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
                 *self.stream.lock().unwrap() = Some(stream);
                 *self.connected.lock().unwrap() = true;
                 Ok(())
@@ -56,13 +58,25 @@ impl ConnectionHandler for TelnetHandler {
             let mut buffer = [0; 4096];
             match s.read(&mut buffer) {
                 Ok(n) if n > 0 => {
-                    Ok(String::from_utf8_lossy(&buffer[..n]).to_string())
+                    let response = String::from_utf8_lossy(&buffer[..n]).to_string();
+                    Ok(response)
                 }
                 Ok(_) => {
                     *self.connected.lock().unwrap() = false;
                     Err("Connection closed".to_string())
                 }
-                Err(e) => Err(format!("Failed to receive data: {}", e)),
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {
+                    // Timeout - no data available, return empty
+                    Ok(String::new())
+                }
+                Err(e) => {
+                    // Only fail on real errors
+                    if s.take_error().is_ok() {
+                        Ok(String::new())
+                    } else {
+                        Err(format!("Failed to receive data: {}", e))
+                    }
+                }
             }
         } else {
             Err("Not connected".to_string())
