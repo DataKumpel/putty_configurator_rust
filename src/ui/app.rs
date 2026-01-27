@@ -3,6 +3,7 @@ use iced::{
     widget::{column, container, row, button, text, text_input, pick_list},
     Application, Command, Element, Theme,
 };
+use std::path::PathBuf;
 
 use crate::connections::{Connection, ConnectionType};
 use crate::config::{ConnectionConfig, get_config_path};
@@ -13,6 +14,7 @@ pub struct ConnectionManager {
     new_connection: NewConnectionForm,
     show_form: bool,
     message: Option<String>,
+    current_config_path: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -58,8 +60,10 @@ pub enum Message {
     FormTypeChanged(ConnectionType),
     FormTimeoutChanged(String),
     ConnectionSelected(String),
-    LoadConfigPressed,
-    SaveConfigPressed,
+    SaveConfigDialogPressed,
+    LoadConfigDialogPressed,
+    ConfigFileSelected(Option<PathBuf>),
+    LoadConfigFileSelected(Option<PathBuf>),
 }
 
 impl Application for ConnectionManager {
@@ -69,16 +73,18 @@ impl Application for ConnectionManager {
     type Flags = ();
 
     fn new(_flags: Self::Flags) -> (Self, Command<Message>) {
+        let config_path = get_config_path();
         let mut app = Self {
             config: ConnectionConfig::new(),
             selected_connection: None,
             new_connection: NewConnectionForm::default(),
             show_form: false,
             message: None,
+            current_config_path: config_path.clone(),
         };
 
         // Try to load configuration
-        if let Ok(config) = ConnectionConfig::load(&get_config_path()) {
+        if let Ok(config) = ConnectionConfig::load(&config_path) {
             app.config = config;
         }
 
@@ -106,7 +112,7 @@ impl Application for ConnectionManager {
                     self.show_form = false;
                     self.new_connection = NewConnectionForm::default();
                     self.message = Some("Connection saved successfully!".to_string());
-                    let _ = self.config.save(&get_config_path());
+                    let _ = self.config.save(&self.current_config_path);
                 } else {
                     self.message = Some("Please fill in all required fields".to_string());
                 }
@@ -116,7 +122,7 @@ impl Application for ConnectionManager {
                     self.config.remove_connection(id);
                     self.selected_connection = None;
                     self.message = Some("Connection deleted".to_string());
-                    let _ = self.config.save(&get_config_path());
+                    let _ = self.config.save(&self.current_config_path);
                 }
             }
             Message::ConnectPressed => {
@@ -155,23 +161,70 @@ impl Application for ConnectionManager {
                 self.selected_connection = Some(id);
                 self.message = None;
             }
-            Message::SaveConfigPressed => {
-                if let Err(e) = self.config.save(&get_config_path()) {
-                    self.message = Some(format!("Error saving config: {}", e));
-                } else {
-                    self.message = Some("Configuration saved!".to_string());
-                }
+            Message::SaveConfigDialogPressed => {
+                let config_dir = self.current_config_path.parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| PathBuf::from("."));
+                
+                return Command::perform(
+                    async move {
+                        rfd::AsyncFileDialog::new()
+                            .set_directory(&config_dir)
+                            .set_file_name("connections.json")
+                            .add_filter("JSON", &["json"])
+                            .save_file()
+                            .await
+                            .map(|file| file.path().to_path_buf())
+                    },
+                    Message::ConfigFileSelected,
+                );
             }
-            Message::LoadConfigPressed => {
-                match ConnectionConfig::load(&get_config_path()) {
-                    Ok(config) => {
-                        self.config = config;
-                        self.message = Some("Configuration loaded!".to_string());
+            Message::LoadConfigDialogPressed => {
+                let config_dir = self.current_config_path.parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| PathBuf::from("."));
+                
+                return Command::perform(
+                    async move {
+                        rfd::AsyncFileDialog::new()
+                            .set_directory(&config_dir)
+                            .add_filter("JSON", &["json"])
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_path_buf())
+                    },
+                    Message::LoadConfigFileSelected,
+                );
+            }
+            Message::ConfigFileSelected(Some(path)) => {
+                match self.config.save(&path) {
+                    Ok(_) => {
+                        self.current_config_path = path.clone();
+                        self.message = Some(format!("✅ Saved: {}", path.file_name().unwrap_or_default().to_string_lossy()));
                     }
                     Err(e) => {
-                        self.message = Some(format!("Error loading config: {}", e));
+                        self.message = Some(format!("❌ Error saving: {}", e));
                     }
                 }
+            }
+            Message::ConfigFileSelected(None) => {
+                self.message = Some("Save cancelled".to_string());
+            }
+            Message::LoadConfigFileSelected(Some(path)) => {
+                match ConnectionConfig::load(&path) {
+                    Ok(config) => {
+                        self.config = config;
+                        self.current_config_path = path.clone();
+                        self.selected_connection = None;
+                        self.message = Some(format!("✅ Loaded: {}", path.file_name().unwrap_or_default().to_string_lossy()));
+                    }
+                    Err(e) => {
+                        self.message = Some(format!("❌ Error loading: {}", e));
+                    }
+                }
+            }
+            Message::LoadConfigFileSelected(None) => {
+                self.message = Some("Load cancelled".to_string());
             }
         }
 
@@ -301,7 +354,15 @@ impl ConnectionManager {
             button("Delete").padding(10)
         };
 
-        let button_row = row![add_button, connect_button, delete_button]
+        let save_button = button("💾 Save Config")
+            .on_press(Message::SaveConfigDialogPressed)
+            .padding(10);
+
+        let load_button = button("📂 Load Config")
+            .on_press(Message::LoadConfigDialogPressed)
+            .padding(10);
+
+        let button_row = row![add_button, connect_button, delete_button, save_button, load_button]
             .spacing(10)
             .padding(10);
 
@@ -311,10 +372,19 @@ impl ConnectionManager {
             text("").into()
         };
 
+        let config_path = &self.current_config_path;
+        let status_bar = text(format!(
+            "Config: {} | Connections: {}",
+            config_path.file_name().unwrap_or_default().to_string_lossy(),
+            self.config.list_connections().len()
+        ))
+        .size(10);
+
         column![
             message_text,
             main_row,
             button_row,
+            status_bar,
         ]
         .spacing(10)
         .into()
@@ -349,7 +419,8 @@ impl ConnectionManager {
             text("Add New Connection").size(20),
             text("Name:"),
             text_input("Connection name", &self.new_connection.name)
-                .on_input(Message::FormNameChanged),
+                .on_input(Message::FormNameChanged)
+                .width(iced::Length::Fill),
             text("Type:"),
             pick_list(
                 &[ConnectionType::SSH, ConnectionType::Telnet, ConnectionType::Serial][..],
@@ -358,30 +429,38 @@ impl ConnectionManager {
             ),
             text("Host:"),
             text_input("Hostname or IP", &self.new_connection.host)
-                .on_input(Message::FormHostChanged),
+                .on_input(Message::FormHostChanged)
+                .width(iced::Length::Fill),
             text("Port:"),
             text_input("Port number", &self.new_connection.port)
-                .on_input(Message::FormPortChanged),
+                .on_input(Message::FormPortChanged)
+                .width(iced::Length::Fill),
             text("Username:"),
             text_input("Username (optional)", &self.new_connection.username)
-                .on_input(Message::FormUsernameChanged),
+                .on_input(Message::FormUsernameChanged)
+                .width(iced::Length::Fill),
             text("Password:"),
             text_input("Password (optional)", &self.new_connection.password)
-                .on_input(Message::FormPasswordChanged),
+                .on_input(Message::FormPasswordChanged)
+                .width(iced::Length::Fill),
             text("Description:"),
             text_input("Description (optional)", &self.new_connection.description)
-                .on_input(Message::FormDescriptionChanged),
+                .on_input(Message::FormDescriptionChanged)
+                .width(iced::Length::Fill),
             text("Timeout (seconds):"),
             text_input("Timeout", &self.new_connection.timeout)
-                .on_input(Message::FormTimeoutChanged),
+                .on_input(Message::FormTimeoutChanged)
+                .width(iced::Length::Fill),
             row![
-                button("Save").on_press(Message::SaveConnectionPressed).padding(10),
-                button("Cancel").on_press(Message::CancelPressed).padding(10),
+                button("✅ Save").on_press(Message::SaveConnectionPressed).padding(10),
+                button("❌ Cancel").on_press(Message::CancelPressed).padding(10),
             ]
-            .spacing(10),
+            .spacing(10)
+            .width(iced::Length::Fill),
         ]
         .spacing(10)
-        .padding(20);
+        .padding(20)
+        .width(iced::Length::Fill);
 
         container(form)
             .width(iced::Length::Fill)

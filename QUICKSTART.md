@@ -33,10 +33,44 @@ The GUI will open with an empty connection list.
 
 - **Delete**: Select a connection and click the **"Delete"** button
 - **View**: Click any connection to see its complete details
-- **Auto-Save**: All connections are automatically saved to:
-  - Linux: `~/.config/PuttyConfigurator/connections.json`
-  - macOS: `~/Library/Application Support/PuttyConfigurator/connections.json`
-  - Windows: `%APPDATA%/PuttyConfigurator/connections.json`
+- **Auto-Save**: All connections are automatically saved to JSON format
+
+## Save and Load Profiles
+
+### File Dialog Buttons
+
+- **💾 Save Config** - Opens a file save dialog to save connections to any location with any name
+- **📂 Load Config** - Opens a file open dialog to load connections from any file
+
+### Example Workflows
+
+**Create Different Profiles:**
+```
+1. Add work connections (servers A, B, C)
+2. Click "💾 Save Config" → Save as "work_connections.json"
+3. Add personal connections (home, NAS, etc)
+4. Click "💾 Save Config" → Save as "personal_connections.json"
+
+Now you can switch between profiles:
+  - Click "📂 Load Config" → Select "work_connections.json"
+  - Click "📂 Load Config" → Select "personal_connections.json"
+```
+
+**Backup Strategy:**
+```
+1. Click "💾 Save Config"
+2. Save as "connections_backup_2026-01-27.json"
+3. If you lose data, click "📂 Load Config" → Select backup file
+```
+
+### Default File Location
+
+Your connections are stored in JSON format at:
+- **Linux**: `~/.config/PuttyConfigurator/connections.json`
+- **macOS**: `~/Library/Application Support/PuttyConfigurator/connections.json`
+- **Windows**: `%APPDATA%/PuttyConfigurator/connections.json`
+
+See [FILE_DIALOG_GUIDE.md](FILE_DIALOG_GUIDE.md) for detailed examples and workflows.
 
 ## Build for Release
 

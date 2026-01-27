@@ -65,3 +65,9 @@ pub fn get_config_path() -> PathBuf {
         .expect("Failed to get project dirs");
     dirs.config_dir().join("connections.json")
 }
+
+pub fn get_config_dir() -> PathBuf {
+    let dirs = directories::ProjectDirs::from("", "", "PuttyConfigurator")
+        .expect("Failed to get project dirs");
+    dirs.config_dir().to_path_buf()
+}

@@ -144,12 +144,61 @@ telnet = "0.2"         # Telnet support
 serialport = "4.3"     # Serial port support
 ```
 
-## Configuration File Location
+## Configuration Persistence
 
-Connections are saved to:
-- **Linux**: `~/.config/PuttyConfigurator/connections.json`
-- **macOS**: `~/Library/Application Support/PuttyConfigurator/connections.json`
-- **Windows**: `%APPDATA%/PuttyConfigurator/connections.json`
+### File Dialog System
+
+The application uses native file dialogs (via the `rfd` crate) for professional profile management:
+
+**Save Dialog (💾 Save Config)**
+- Opens native file save dialog
+- Allows saving connections to any location
+- Default filename: `connections.json`
+- Filter: JSON files only
+- Users can create multiple profiles with different names
+
+**Load Dialog (📂 Load Config)**
+- Opens native file open dialog
+- Allows loading connections from any file
+- Filter: JSON files only
+- Supports switching between profiles
+- Maintains last used directory
+
+### JSON Format
+
+Connections are automatically saved in JSON format for easy editing and version control:
+
+```json
+{
+  "connections": [
+    {
+      "id": "unique-identifier",
+      "name": "Connection Name",
+      "description": "Optional description",
+      "connection_type": "SSH",
+      "host": "example.com",
+      "port": 22,
+      "username": "user",
+      "password": "password",
+      "timeout": 30
+    }
+  ]
+}
+```
+
+### Supported Connection Types
+- **SSH** - Secure Shell (port 22 default)
+- **Telnet** - Telnet protocol (port 23 default)
+- **Serial** - Serial port connections (COM port or /dev/ttyUSB*)
+
+### Manual Editing
+
+You can:
+1. Open a config file directly in any text editor
+2. Add, modify, or delete connections manually
+3. The application will load changes when you click "📂 Load Config"
+
+⚠️ **Important**: Keep the JSON format valid, or the application won't load the file
 
 ## Available Commands
 

@@ -7,8 +7,12 @@ A Rust application for managing remote connections (SSH, Telnet, Serial) with an
 - **Multi-Protocol Support**: SSH, Telnet, and Serial connections
 - **Connection Management**: Easy addition and organization of saved connections
 - **Intuitive UI**: Simple panel-based interface for managing and launching connections
-- **Configuration Persistence**: Save and restore connection settings
-- **Connection History**: Track recently used connections
+- **Configuration Persistence**: Save and restore connection settings in JSON format
+- **File Dialog Support**: Native file dialogs for managing multiple connection profiles
+- **Profile Management**: Create, load, and switch between different configuration files
+- **Editable Config**: Manually edit connections.json for advanced use cases
+- **Connection History**: View and select from saved connections
+- **Auto-save**: Changes automatically saved on connection add/delete
 
 ## Building
 
@@ -28,6 +32,34 @@ cargo build --release
 ```bash
 cargo run
 ```
+
+## Configuration
+
+### File Management
+
+The application features native file dialogs for professional profile management:
+
+- **💾 Save Config** - Open file save dialog to save current connections to a custom location
+- **📂 Load Config** - Open file open dialog to load connections from any file
+- Create and manage multiple connection profiles (work, personal, projects, etc.)
+- Switch between profiles with native file dialogs
+- Organize profiles by team, environment, or purpose
+
+### File Location
+
+Default location for connections (auto-created if using the default):
+- **Linux**: `~/.config/PuttyConfigurator/connections.json`
+- **macOS**: `~/Library/Application Support/PuttyConfigurator/connections.json`
+- **Windows**: `%APPDATA%/PuttyConfigurator/connections.json`
+
+### Manual Editing
+
+You can edit `connections.json` directly in your text editor to:
+- Bulk add or modify connections
+- Change settings without using the UI
+- Import/export configurations
+
+See [example_connections.json](example_connections.json) for the format.
 
 ## Project Structure
 
