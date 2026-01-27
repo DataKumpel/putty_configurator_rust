@@ -1,12 +1,15 @@
 use iced::{
     executor, 
-    widget::{column, container, row, button, text, text_input, pick_list},
+    widget::{column, container, row, button, text, text_input, pick_list, scrollable},
     Application, Command, Element, Theme,
 };
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use crate::connections::{Connection, ConnectionType};
 use crate::config::{ConnectionConfig, get_config_path};
+use crate::connections::handlers::{ConnectionHandler, create_handler};
+use crate::ui::terminal::TerminalBuffer;
 
 pub struct ConnectionManager {
     config: ConnectionConfig,
@@ -15,6 +18,9 @@ pub struct ConnectionManager {
     show_form: bool,
     message: Option<String>,
     current_config_path: PathBuf,
+    active_connection: Option<(Connection, Arc<Mutex<TerminalBuffer>>)>,
+    connection_handler: Option<Arc<dyn ConnectionHandler>>,
+    terminal_input: String,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +70,12 @@ pub enum Message {
     LoadConfigDialogPressed,
     ConfigFileSelected(Option<PathBuf>),
     LoadConfigFileSelected(Option<PathBuf>),
+    ConnectionEstablished(String),
+    ConnectionFailed(String),
+    TerminalInputChanged(String),
+    TerminalSendPressed,
+    DisconnectPressed,
+    ReceiveData(String),
 }
 
 impl Application for ConnectionManager {
@@ -81,6 +93,9 @@ impl Application for ConnectionManager {
             show_form: false,
             message: None,
             current_config_path: config_path.clone(),
+            active_connection: None,
+            connection_handler: None,
+            terminal_input: String::new(),
         };
 
         // Try to load configuration
@@ -128,8 +143,34 @@ impl Application for ConnectionManager {
             Message::ConnectPressed => {
                 if let Some(id) = &self.selected_connection {
                     if let Some(conn) = self.config.get_connection(id) {
-                        self.message = Some(format!("Connecting to {}...", conn.name));
-                        // TODO: Implement actual connection logic
+                        let conn_clone = conn.clone();
+                        
+                        // Create handler
+                        match create_handler(conn_clone.clone()) {
+                            Ok(handler) => {
+                                let terminal_buffer = Arc::new(Mutex::new(TerminalBuffer::new(1000)));
+                                
+                                self.active_connection = Some((conn_clone.clone(), terminal_buffer.clone()));
+                                self.connection_handler = Some(handler.clone());
+                                
+                                // Try to connect
+                                let handler_clone = handler.clone();
+                                self.message = Some(format!("Connecting to {}...", conn_clone.name));
+                                
+                                return Command::perform(
+                                    async move {
+                                        handler_clone.connect().await
+                                    },
+                                    |result| match result {
+                                        Ok(_) => Message::ConnectionEstablished("Connected successfully!".to_string()),
+                                        Err(e) => Message::ConnectionFailed(e),
+                                    },
+                                );
+                            }
+                            Err(e) => {
+                                self.message = Some(format!("❌ Failed to create handler: {}", e));
+                            }
+                        }
                     }
                 }
             }
@@ -226,13 +267,76 @@ impl Application for ConnectionManager {
             Message::LoadConfigFileSelected(None) => {
                 self.message = Some("Load cancelled".to_string());
             }
+            Message::ConnectionEstablished(msg) => {
+                self.message = Some(format!("✅ {}", msg));
+            }
+            Message::ConnectionFailed(err) => {
+                self.message = Some(format!("❌ Connection failed: {}", err));
+                self.active_connection = None;
+                self.connection_handler = None;
+            }
+            Message::TerminalInputChanged(input) => {
+                self.terminal_input = input;
+            }
+            Message::TerminalSendPressed => {
+                if let Some((_, buffer)) = &self.active_connection {
+                    if let Some(handler) = &self.connection_handler {
+                        let data = format!("{}\n", self.terminal_input);
+                        let handler_clone = handler.clone();
+                        let terminal_input = self.terminal_input.clone();
+                        
+                        // Add input to terminal
+                        if let Ok(mut buf) = buffer.lock() {
+                            buf.add_line(format!("> {}", terminal_input));
+                        }
+                        self.terminal_input.clear();
+                        
+                        // Send data
+                        return Command::perform(
+                            async move {
+                                handler_clone.send(&data).await
+                            },
+                            |result| match result {
+                                Ok(_) => Message::ReceiveData("Data sent".to_string()),
+                                Err(e) => Message::ConnectionFailed(e),
+                            },
+                        );
+                    }
+                }
+            }
+            Message::DisconnectPressed => {
+                if let Some(handler) = &self.connection_handler {
+                    let handler_clone = handler.clone();
+                    self.active_connection = None;
+                    self.connection_handler = None;
+                    self.terminal_input.clear();
+                    self.message = Some("Disconnected".to_string());
+                    
+                    return Command::perform(
+                        async move {
+                            handler_clone.disconnect().await
+                        },
+                        |_| Message::ConnectionFailed("Disconnected".to_string()),
+                    );
+                }
+            }
+            Message::ReceiveData(data) => {
+                if let Some((_, buffer)) = &self.active_connection {
+                    if let Ok(mut buf) = buffer.lock() {
+                        buf.add_output(data);
+                    }
+                }
+            }
         }
 
         Command::none()
     }
 
     fn view(&self) -> Element<Message> {
-        let content = if self.show_form {
+        let content = if self.active_connection.is_some() {
+            // Show terminal view when connected
+            self.render_terminal_view()
+        } else if self.show_form {
             self.render_form()
         } else {
             self.render_main_view()
@@ -467,4 +571,59 @@ impl ConnectionManager {
             .height(iced::Length::Fill)
             .into()
     }
+
+    fn render_terminal_view(&self) -> Element<Message> {
+        if let Some((conn, buffer)) = &self.active_connection {
+            let buf = buffer.lock().unwrap();
+            let lines = buf.get_lines();
+            
+            let terminal_output: Element<Message> = {
+                let output_text = lines.join("\n");
+                let scroll = scrollable(
+                    text(output_text)
+                        .width(iced::Length::Fill)
+                );
+                
+                container(scroll)
+                    .width(iced::Length::Fill)
+                    .height(iced::Length::FillPortion(4))
+                    .padding(10)
+                    .into()
+            };
+            
+            let input_row = row![
+                text_input("Type command and press Send...", &self.terminal_input)
+                    .on_input(Message::TerminalInputChanged)
+                    .width(iced::Length::Fill),
+                button("Send")
+                    .on_press(Message::TerminalSendPressed)
+                    .padding(10),
+            ]
+            .spacing(10)
+            .padding(10)
+            .width(iced::Length::Fill);
+            
+            let header = row![
+                text(format!("Terminal: {} ({}:{})", conn.name, conn.host, conn.port))
+                    .width(iced::Length::Fill),
+                button("Disconnect")
+                    .on_press(Message::DisconnectPressed)
+                    .padding(10),
+            ]
+            .spacing(10)
+            .padding(10)
+            .width(iced::Length::Fill);
+            
+            column![
+                header,
+                terminal_output,
+                input_row,
+            ]
+            .spacing(10)
+            .into()
+        } else {
+            text("No active connection").into()
+        }
+    }
 }
+
